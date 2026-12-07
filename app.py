@@ -1,10 +1,9 @@
-
 import os
 import requests
 import pandas as pd
 from flask import Flask, jsonify, render_template_string
 
-app = Flask(__name__)
+app = Flask(_name_)
 
 API_KEY = os.environ.get("TWELVE_DATA_API_KEY")
 
@@ -12,97 +11,185 @@ HTML = """
 <!DOCTYPE html>
 <html>
 <head>
-    <title>AI Gold Scanner</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="refresh" content="300">
+    <title>AI Gold Scanner</title>
     <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
     <style>
         body {
-            background:#101827;
-            color:white;
-            font-family:Arial;
-            padding:15px;
+            margin: 0;
+            padding: 18px;
+            background: #101827;
+            color: white;
+            font-family: Arial, sans-serif;
         }
-        .panel {
-            background:#1d293b;
-            padding:18px;
-            border-radius:12px;
-            margin-bottom:15px;
+        h1 { color: #f5c542; }
+        .card {
+            background: #1b2738;
+            padding: 16px;
+            margin: 12px 0;
+            border-radius: 12px;
         }
-        h1 {color:#f5c542;}
-        .signal {font-size:32px;font-weight:bold;}
-        #chart {width:100%;height:420px;}
+        .signal {
+            font-size: 30px;
+            font-weight: bold;
+        }
+        .green { color: #20d68a; }
+        .red { color: #ff5c65; }
+        .yellow { color: #f5c542; }
+        .info { color: #bdc9d8; font-size: 14px; }
+        #chart { width: 100%; height: 470px; }
+        #rsi { width: 100%; height: 190px; }
     </style>
 </head>
 <body>
-    <h1>AI GOLD SCANNER</h1>
-    <div class="panel">
-        <h2>XAU/USD</h2>
-        <div id="signal" class="signal">Loading...</div>
-        <p id="details">Fetching Gold data...</p>
-        <p id="updated"></p>
+    <h1>🏆 AI GOLD SCANNER</h1>
+    <p class="info">XAU/USD | 5-minute candles</p>
+
+    <div class="card">
+        <div class="info">CURRENT SCANNER SIGNAL</div>
+        <div id="signal" class="signal yellow">Loading...</div>
+        <p id="price">Price: --</p>
+        <p id="details" class="info">Waiting for market data...</p>
     </div>
-    <div class="panel">
+
+    <div class="card">
+        <h3>Gold Candlestick Chart</h3>
         <div id="chart"></div>
     </div>
-    <script>
-    async function updateDashboard() {
-        try {
-            const response = await fetch('/api/scan');
-            const d = await response.json();
-            if (!response.ok) throw new Error(d.error || 'Data error');
 
-            document.getElementById('signal').textContent = d.signal;
-            document.getElementById('details').textContent =
-                'Price: ' + d.price + ' | RSI: ' + d.rsi +
-                ' | EMA20: ' + d.ema20 + ' | EMA50: ' + d.ema50;
-            document.getElementById('updated').textContent =
-                'Updated: ' + d.updated;
+    <div class="card">
+        <h3>RSI 14</h3>
+        <div id="rsi"></div>
+    </div>
 
-            const candles = {
-                x: d.time,
-                open: d.open,
-                high: d.high,
-                low: d.low,
-                close: d.close,
-                type: 'candlestick',
-                name: 'Gold'
-            };
-            const ema20 = {
-                x: d.time, y: d.ema20_series,
-                type: 'scatter', mode: 'lines', name: 'EMA 20'
-            };
-            const ema50 = {
-                x: d.time, y: d.ema50_series,
-                type: 'scatter', mode: 'lines', name: 'EMA 50'
-            };
-            Plotly.react('chart', [candles, ema20, ema50], {
-                paper_bgcolor:'#1d293b',
-                plot_bgcolor:'#1d293b',
-                font:{color:'white'},
-                xaxis:{rangeslider:{visible:false}},
-                margin:{t:20}
-            }, {responsive:true});
-        } catch(e) {
-            document.getElementById('signal').textContent = 'ERROR';
-            document.getElementById('details').textContent = e.message;
+    <div class="card info">
+        <p id="candleTime">Last candle: --</p>
+        <p id="checkedTime">Page checked: --</p>
+        <p id="status">Connecting...</p>
+    </div>
+
+<script>
+async function updateDashboard() {
+    document.getElementById("status").innerText = "Updating data...";
+
+    try {
+        const response = await fetch("/api/scan");
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.error || "Could not load data");
         }
+
+        const signal = document.getElementById("signal");
+        signal.innerText = data.signal;
+        signal.className = "signal " +
+            (data.signal === "BUY" ? "green" :
+             data.signal === "SELL" ? "red" : "yellow");
+
+        document.getElementById("price").innerText =
+            "Latest price: " + data.price;
+
+        document.getElementById("details").innerText =
+            "EMA20: " + data.ema20 +
+            " | EMA50: " + data.ema50 +
+            " | RSI: " + data.rsi;
+
+        document.getElementById("candleTime").innerText =
+            "Last candle: " + data.last_candle_time;
+
+        document.getElementById("checkedTime").innerText =
+            "Page checked: " + new Date().toLocaleString();
+
+        document.getElementById("status").innerText =
+            "Data updated successfully";
+
+        const t = data.candles.map(x => x.time);
+
+        const candle = {
+            x: t,
+            open: data.candles.map(x => x.open),
+            high: data.candles.map(x => x.high),
+            low: data.candles.map(x => x.low),
+            close: data.candles.map(x => x.close),
+            type: "candlestick",
+            name: "XAU/USD",
+            increasing: {line: {color: "#20d68a"}},
+            decreasing: {line: {color: "#ff5c65"}}
+        };
+
+        const ema20 = {
+            x: t,
+            y: data.candles.map(x => x.ema20),
+            type: "scatter",
+            mode: "lines",
+            name: "EMA 20",
+            line: {color: "#f5c542", width: 2}
+        };
+
+        const ema50 = {
+            x: t,
+            y: data.candles.map(x => x.ema50),
+            type: "scatter",
+            mode: "lines",
+            name: "EMA 50",
+            line: {color: "#4da3ff", width: 2}
+        };
+
+        Plotly.react("chart", [candle, ema20, ema50], {
+            paper_bgcolor: "#1b2738",
+            plot_bgcolor: "#1b2738",
+            font: {color: "white"},
+            xaxis: {rangeslider: {visible: false}, gridcolor: "#344256"},
+            yaxis: {gridcolor: "#344256", title: "Price"},
+            legend: {orientation: "h"},
+            margin: {t: 15, b: 40, l: 50, r: 15}
+        }, {responsive: true});
+
+        Plotly.react("rsi", [{
+            x: t,
+            y: data.candles.map(x => x.rsi),
+            type: "scatter",
+            mode: "lines",
+            name: "RSI 14",
+            line: {color: "#c084fc", width: 2}
+        }], {
+            paper_bgcolor: "#1b2738",
+            plot_bgcolor: "#1b2738",
+            font: {color: "white"},
+            yaxis: {range: [0, 100], gridcolor: "#344256"},
+            xaxis: {gridcolor: "#344256"},
+            shapes: [
+                {type: "line", xref: "paper", x0: 0, x1: 1,
+                 y0: 70, y1: 70, line: {color: "#ff5c65", dash: "dash"}},
+                {type: "line", xref: "paper", x0: 0, x1: 1,
+                 y0: 30, y1: 30, line: {color: "#20d68a", dash: "dash"}}
+            ],
+            margin: {t: 10, b: 35, l: 40, r: 10}
+        }, {responsive: true});
+
+    } catch (error) {
+        document.getElementById("status").innerText =
+            "Error: " + error.message;
     }
-    updateDashboard();
-    setInterval(updateDashboard, 300000);
-    </script>
+}
+
+updateDashboard();
+setInterval(updateDashboard, 300000);
+</script>
 </body>
 </html>
 """
+
 
 @app.route("/")
 def home():
     return render_template_string(HTML)
 
+
 @app.route("/api/scan")
 def scan():
     if not API_KEY:
-        return jsonify({"error": "API key is not configured"}), 500
+        return jsonify({"error": "API key is missing"}), 500
 
     url = "https://api.twelvedata.com/time_series"
     params = {
@@ -112,61 +199,75 @@ def scan():
         "apikey": API_KEY
     }
 
-    response = requests.get(url, params=params, timeout=30)
-    data = response.json()
+    try:
+        response = requests.get(url, params=params, timeout=20)
+        result = response.json()
 
-    if "values" not in data:
-        return jsonify({"error": data.get("message", "API error")}), 502
+        if "values" not in result:
+            return jsonify({
+                "error": result.get("message", "Market data unavailable")
+            }), 502
 
-    df = pd.DataFrame(data["values"])
-    for col in ["open", "high", "low", "close"]:
-        df[col] = pd.to_numeric(df[col])
+        df = pd.DataFrame(result["values"])
+        df["datetime"] = pd.to_datetime(df["datetime"])
+        df = df.sort_values("datetime").reset_index(drop=True)
 
-    df = df.sort_values("datetime").reset_index(drop=True)
-    df = df.iloc[:-1].copy()
+        for col in ["open", "high", "low", "close"]:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    if len(df) < 60:
-        return jsonify({"error": "Not enough candle data"}), 502
+        df = df.dropna().reset_index(drop=True)
 
-    df["EMA20"] = df["close"].ewm(span=20, adjust=False).mean()
-    df["EMA50"] = df["close"].ewm(span=50, adjust=False).mean()
+        # Exclude the currently forming 5-minute candle
+        if len(df) > 1:
+            df = df.iloc[:-1].copy()
 
-    delta = df["close"].diff()
-    gain = delta.clip(lower=0)
-    loss = -delta.clip(upper=0)
-    avg_gain = gain.ewm(alpha=1/14, adjust=False).mean()
-    avg_loss = loss.ewm(alpha=1/14, adjust=False).mean()
-    rs = avg_gain / avg_loss.replace(0, float("nan"))
-    df["RSI"] = 100 - (100 / (1 + rs))
+        df["ema20"] = df["close"].ewm(span=20, adjust=False).mean()
+        df["ema50"] = df["close"].ewm(span=50, adjust=False).mean()
 
-    last = df.iloc[-1]
-    bullish = (
-        last["EMA20"] > last["EMA50"]
-        and last["RSI"] > 50
-    )
-    bearish = (
-        last["EMA20"] < last["EMA50"]
-        and last["RSI"] < 50
-    )
+        change = df["close"].diff()
+        gain = change.clip(lower=0)
+        loss = -change.clip(upper=0)
+        avg_gain = gain.ewm(alpha=1/14, adjust=False).mean()
+        avg_loss = loss.ewm(alpha=1/14, adjust=False).mean()
+        rs = avg_gain / avg_loss.replace(0, float("nan"))
+        df["rsi"] = 100 - (100 / (1 + rs))
+        df["rsi"] = df["rsi"].fillna(50)
 
-    signal = "BUY" if bullish else "SELL" if bearish else "WAIT"
+        last = df.iloc[-1]
 
-    return jsonify({
-        "signal": signal,
-        "price": round(float(last["close"]), 3),
-        "rsi": round(float(last["RSI"]), 2),
-        "ema20": round(float(last["EMA20"]), 3),
-        "ema50": round(float(last["EMA50"]), 3),
-        "time": df["datetime"].tolist(),
-        "open": df["open"].tolist(),
-        "high": df["high"].tolist(),
-        "low": df["low"].tolist(),
-        "close": df["close"].tolist(),
-        "ema20_series": df["EMA20"].tolist(),
-        "ema50_series": df["EMA50"].tolist(),
-        "updated": str(last["datetime"])
-    })
+        if last["ema20"] > last["ema50"] and last["rsi"] > 50:
+            signal = "BUY"
+        elif last["ema20"] < last["ema50"] and last["rsi"] < 50:
+            signal = "SELL"
+        else:
+            signal = "WAIT"
 
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
-  
+        candles = []
+        for _, row in df.iterrows():
+            candles.append({
+                "time": row["datetime"].strftime("%Y-%m-%d %H:%M"),
+                "open": round(float(row["open"]), 3),
+                "high": round(float(row["high"]), 3),
+                "low": round(float(row["low"]), 3),
+                "close": round(float(row["close"]), 3),
+                "ema20": round(float(row["ema20"]), 3),
+                "ema50": round(float(row["ema50"]), 3),
+                "rsi": round(float(row["rsi"]), 2)
+            })
+
+        return jsonify({
+            "signal": signal,
+            "price": round(float(last["close"]), 3),
+            "ema20": round(float(last["ema20"]), 3),
+            "ema50": round(float(last["ema50"]), 3),
+            "rsi": round(float(last["rsi"]), 2),
+            "last_candle_time": last["datetime"].strftime("%Y-%m-%d %H:%M"),
+            "candles": candles
+        })
+
+    except Exception as error:
+        return jsonify({"error": str(error)}), 500
+
+
+if _name_ == "_main_":
+    app.run(host="0.0.0.0", port=10000)
