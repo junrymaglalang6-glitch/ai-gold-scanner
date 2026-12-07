@@ -3,7 +3,7 @@ import requests
 import pandas as pd
 from flask import Flask, jsonify, render_template_string
 
-app = Flask(_name_)
+app = Flask(__name__)
 
 API_KEY = os.environ.get("TWELVE_DATA_API_KEY")
 
