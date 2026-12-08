@@ -39,6 +39,24 @@ HTML = """
         .info { color: #bdc9d8; font-size: 14px; }
         #chart { width: 100%; height: 470px; }
         #rsi { width: 100%; height: 190px; }
+        .forecast-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.forecast-item {
+    background: #243449;
+    padding: 12px;
+    border-radius: 10px;
+    text-align: center;
+}
+
+@media (max-width: 520px) {
+    .forecast-grid {
+        grid-template-columns: 1fr;
+    }
+}
     </style>
 </head>
 <body>
@@ -50,6 +68,16 @@ HTML = """
         <div id="signal" class="signal yellow">Loading...</div>
         <p id="price">Price: --</p>
         <p id="details" class="info">Waiting for market data...</p>
+    </div>
+
+      <div class="card">
+        <h3>Next 3 Candle Estimates</h3>
+        <p class="info">
+            Experimental direction estimates for the next three 5-minute candles. Not guaranteed predictions.
+        </p>
+        <div id="forecast" class="forecast-grid">
+            <div class="forecast-item">Loading...</div>
+        </div>
     </div>
 
     <div class="card">
@@ -93,6 +121,23 @@ async function updateDashboard() {
             "EMA20: " + data.ema20 +
             " | EMA50: " + data.ema50 +
             " | RSI: " + data.rsi;
+            
+            document.getElementById("forecast").innerHTML =
+            data.forecast.map(item => {
+                const colorClass =
+                    item.direction === "BULLISH" ? "green" :
+                    item.direction === "BEARISH" ? "red" : "yellow";
+
+                return `
+                    <div class="forecast-item">
+                        <div class="info">NEXT ${item.minutes} MIN</div>
+                        <div class="${colorClass}" style="font-size:20px;font-weight:bold;">
+                            ${item.direction}
+                        </div>
+                        <div class="info">Strength: ${item.strength}</div>
+                    </div>
+                `;
+            }).join("");
 
         document.getElementById("candleTime").innerText =
             "Last candle: " + data.last_candle_time;
@@ -241,7 +286,40 @@ def scan():
             signal = "SELL"
         else:
             signal = "WAIT"
+        # Experimental next 3 candle direction estimates
+        trend_bias = 1 if last["ema20"] > last["ema50"] else -1 if last["ema20"] < last["ema50"] else 0
 
+        rsi_bias = 1 if last["rsi"] >= 55 else -1 if last["rsi"] <= 45 else 0
+
+        recent_close = df["close"].tail(4)
+        momentum_pct = (
+            (recent_close.iloc[-1] - recent_close.iloc[0])
+            / recent_close.iloc[0]
+        ) * 100
+
+        momentum_bias = 1 if momentum_pct > 0.01 else -1 if momentum_pct < -0.01 else 0
+
+        forecast = []
+
+        for horizon, minutes in enumerate([5, 10, 15], start=1):
+            momentum_weight = 1 / horizon
+            score = (trend_bias * 2) + rsi_bias + (momentum_bias * momentum_weight)
+
+            if score >= 2:
+                direction = "BULLISH"
+            elif score <= -2:
+                direction = "BEARISH"
+            else:
+                direction = "SIDEWAYS"
+
+            strength = "HIGH" if abs(score) >= 3 else "MODERATE" if abs(score) >= 2 else "LOW"
+
+            forecast.append({
+                "candle": horizon,
+                "minutes": minutes,
+                "direction": direction,
+                "strength": strength
+            })
         candles = []
         for _, row in df.iterrows():
             candles.append({
@@ -262,7 +340,8 @@ def scan():
             "ema50": round(float(last["ema50"]), 3),
             "rsi": round(float(last["rsi"]), 2),
             "last_candle_time": last["datetime"].strftime("%Y-%m-%d %H:%M"),
-            "candles": candles
+            "candles": candles,
+            "forecast": forecast
         })
 
     except Exception as error:
