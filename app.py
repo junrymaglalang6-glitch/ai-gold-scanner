@@ -357,7 +357,7 @@ def scan():
 
             strength = "HIGH" if abs(score) >= 3 else "MODERATE" if abs(score) >= 2 else "LOW"
 
-           forecast.append({
+            forecast.append({
                 "candle": horizon,
                 "minutes": minutes,
                 "direction": direction,
