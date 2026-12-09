@@ -1,9 +1,52 @@
 import os
 import requests
 import pandas as pd
+import sqlite3
 from flask import Flask, jsonify, render_template_string
 
 app = Flask(__name__)
+
+DB_NAME = "predictions.db"
+
+def init_db():
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS predictions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            candle_time TEXT,
+            horizon INTEGER,
+            predicted_direction TEXT,
+            actual_direction TEXT,
+            result TEXT
+        )
+    """)
+
+    conn.commit()
+    conn.close()
+
+init_db()
+
+def save_prediction(candle_time, horizon, direction):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT id FROM predictions
+        WHERE candle_time = ? AND horizon = ?
+        LIMIT 1
+    """, (candle_time, horizon))
+
+    if cursor.fetchone() is None:
+        cursor.execute("""
+            INSERT INTO predictions
+            (candle_time, horizon, predicted_direction)
+            VALUES (?, ?, ?)
+        """, (candle_time, horizon, direction))
+
+    conn.commit()
+    conn.close()
 
 API_KEY = os.environ.get("TWELVE_DATA_API_KEY")
 
@@ -314,12 +357,19 @@ def scan():
 
             strength = "HIGH" if abs(score) >= 3 else "MODERATE" if abs(score) >= 2 else "LOW"
 
-            forecast.append({
+           forecast.append({
                 "candle": horizon,
                 "minutes": minutes,
                 "direction": direction,
                 "strength": strength
             })
+
+            save_prediction(
+                last["datetime"].strftime("%Y-%m-%d %H:%M"),
+                horizon,
+                direction
+            )
+
         candles = []
         for _, row in df.iterrows():
             candles.append({
