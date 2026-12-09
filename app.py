@@ -81,7 +81,6 @@ HTML = """
         .yellow { color: #f5c542; }
         .info { color: #bdc9d8; font-size: 14px; }
         #chart { width: 100%; height: 470px; }
-        #rsi { width: 100%; height: 190px; }
         .forecast-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -128,11 +127,6 @@ HTML = """
         <div id="chart"></div>
     </div>
 
-    <div class="card">
-        <h3>RSI 14</h3>
-        <div id="rsi"></div>
-    </div>
-
     <div class="card info">
         <p id="candleTime">Last candle: --</p>
         <p id="checkedTime">Page checked: --</p>
@@ -162,8 +156,7 @@ async function updateDashboard() {
 
         document.getElementById("details").innerText =
             "EMA20: " + data.ema20 +
-            " | EMA50: " + data.ema50 +
-            " | RSI: " + data.rsi;
+            " | EMA50: " + data.ema50;
             
             document.getElementById("forecast").innerHTML =
             data.forecast.map(item => {
@@ -223,7 +216,77 @@ async function updateDashboard() {
             line: {color: "#4da3ff", width: 2}
         };
 
-        Plotly.react("chart", [candle, ema20, ema50], {
+        const bbUpper = {
+            x: t,
+            y: data.candles.map(x => x.bb_upper),
+            type: "scatter",
+            mode: "lines",
+            name: "BB Upper",
+            line: {color: "#a78bfa", width: 1, dash: "dash"}
+        };
+
+        const bbMiddle = {
+            x: t,
+            y: data.candles.map(x => x.bb_middle),
+            type: "scatter",
+            mode: "lines",
+            name: "BB Middle",
+            line: {color: "#a78bfa", width: 1}
+        };
+
+        const bbLower = {
+            x: t,
+            y: data.candles.map(x => x.bb_lower),
+            type: "scatter",
+            mode: "lines",
+            name: "BB Lower",
+            line: {color: "#a78bfa", width: 1, dash: "dash"}
+        };
+
+        const fractalHigh = {
+            x: data.candles
+                .filter(x => x.fractal_high !== null)
+                .map(x => x.time),
+            y: data.candles
+                .filter(x => x.fractal_high !== null)
+                .map(x => x.fractal_high),
+            type: "scatter",
+            mode: "markers",
+            name: "Bearish Fractal",
+            marker: {
+                color: "#ff4d4d",
+                size: 11,
+                symbol: "triangle-down"
+            }
+        };
+
+        const fractalLow = {
+            x: data.candles
+                .filter(x => x.fractal_low !== null)
+                .map(x => x.time),
+            y: data.candles
+                .filter(x => x.fractal_low !== null)
+                .map(x => x.fractal_low),
+            type: "scatter",
+            mode: "markers",
+            name: "Bullish Fractal",
+            marker: {
+                color: "#00e676",
+                size: 11,
+                symbol: "triangle-up"
+            }
+        };
+
+        Plotly.react("chart", [
+            candle,
+            ema20,
+            ema50,
+            bbUpper,
+            bbMiddle,
+            bbLower,
+            fractalHigh,
+            fractalLow
+        ], {
             paper_bgcolor: "#1b2738",
             plot_bgcolor: "#1b2738",
             font: {color: "white"},
@@ -231,28 +294,6 @@ async function updateDashboard() {
             yaxis: {gridcolor: "#344256", title: "Price"},
             legend: {orientation: "h"},
             margin: {t: 15, b: 40, l: 50, r: 15}
-        }, {responsive: true});
-
-        Plotly.react("rsi", [{
-            x: t,
-            y: data.candles.map(x => x.rsi),
-            type: "scatter",
-            mode: "lines",
-            name: "RSI 14",
-            line: {color: "#c084fc", width: 2}
-        }], {
-            paper_bgcolor: "#1b2738",
-            plot_bgcolor: "#1b2738",
-            font: {color: "white"},
-            yaxis: {range: [0, 100], gridcolor: "#344256"},
-            xaxis: {gridcolor: "#344256"},
-            shapes: [
-                {type: "line", xref: "paper", x0: 0, x1: 1,
-                 y0: 70, y1: 70, line: {color: "#ff5c65", dash: "dash"}},
-                {type: "line", xref: "paper", x0: 0, x1: 1,
-                 y0: 30, y1: 30, line: {color: "#20d68a", dash: "dash"}}
-            ],
-            margin: {t: 10, b: 35, l: 40, r: 10}
         }, {responsive: true});
 
     } catch (error) {
@@ -312,27 +353,62 @@ def scan():
         df["ema20"] = df["close"].ewm(span=20, adjust=False).mean()
         df["ema50"] = df["close"].ewm(span=50, adjust=False).mean()
 
-        change = df["close"].diff()
-        gain = change.clip(lower=0)
-        loss = -change.clip(upper=0)
-        avg_gain = gain.ewm(alpha=1/14, adjust=False).mean()
-        avg_loss = loss.ewm(alpha=1/14, adjust=False).mean()
-        rs = avg_gain / avg_loss.replace(0, float("nan"))
-        df["rsi"] = 100 - (100 / (1 + rs))
-        df["rsi"] = df["rsi"].fillna(50)
+        # Williams Fractals - Period 7
+        period = 7
+
+        df["fractal_high"] = float("nan")
+        df["fractal_low"] = float("nan")
+
+        for i in range(period, len(df) - period):
+            current_high = df["high"].iloc[i]
+            current_low = df["low"].iloc[i]
+
+            previous_highs = df["high"].iloc[i-period:i]
+            next_highs = df["high"].iloc[i+1:i+period+1]
+
+            previous_lows = df["low"].iloc[i-period:i]
+            next_lows = df["low"].iloc[i+1:i+period+1]
+
+            if current_high > previous_highs.max() and current_high > next_highs.max():
+                df.loc[i, "fractal_high"] = current_high
+
+            if current_low < previous_lows.min() and current_low < next_lows.min():
+                df.loc[i, "fractal_low"] = current_low
+
+        # Bollinger Bands: Length 30, Standard Deviation 2
+        df["bb_middle"] = df["close"].rolling(window=30).mean()
+        bb_std = df["close"].rolling(window=30).std()
+
+        df["bb_upper"] = df["bb_middle"] + (2 * bb_std)
+        df["bb_lower"] = df["bb_middle"] - (2 * bb_std)
 
         last = df.iloc[-1]
 
-        if last["ema20"] > last["ema50"] and last["rsi"] > 50:
+        # Find the latest confirmed bullish and bearish fractals
+        recent_fractals = df.tail(20)
+
+        latest_bullish_idx = recent_fractals["fractal_low"].last_valid_index()
+        latest_bearish_idx = recent_fractals["fractal_high"].last_valid_index()
+        
+        # EMA + Fractal confirmation
+        if (
+            last["ema20"] > last["ema50"]
+            and latest_bullish_idx is not None
+            and (latest_bearish_idx is None or latest_bullish_idx > latest_bearish_idx)
+        ):
             signal = "BUY"
-        elif last["ema20"] < last["ema50"] and last["rsi"] < 50:
+
+        elif (
+            last["ema20"] < last["ema50"]
+            and latest_bearish_idx is not None
+            and (latest_bullish_idx is None or latest_bearish_idx > latest_bullish_idx)
+        ):
             signal = "SELL"
+
         else:
             signal = "WAIT"
         # Experimental next 3 candle direction estimates
         trend_bias = 1 if last["ema20"] > last["ema50"] else -1 if last["ema20"] < last["ema50"] else 0
-
-        rsi_bias = 1 if last["rsi"] >= 55 else -1 if last["rsi"] <= 45 else 0
 
         recent_close = df["close"].tail(4)
         momentum_pct = (
@@ -346,7 +422,7 @@ def scan():
 
         for horizon, minutes in enumerate([5, 10, 15], start=1):
             momentum_weight = 1 / horizon
-            score = (trend_bias * 2) + rsi_bias + (momentum_bias * momentum_weight)
+            score = (trend_bias * 2) + (momentum_bias * momentum_weight)
 
             if score >= 2:
                 direction = "BULLISH"
@@ -380,15 +456,19 @@ def scan():
                 "close": round(float(row["close"]), 3),
                 "ema20": round(float(row["ema20"]), 3),
                 "ema50": round(float(row["ema50"]), 3),
-                "rsi": round(float(row["rsi"]), 2)
-            })
 
+                "bb_middle": None if pd.isna(row["bb_middle"]) else round(float(row["bb_middle"]), 3),
+                "bb_upper": None if pd.isna(row["bb_upper"]) else round(float(row["bb_upper"]), 3),
+                "bb_lower": None if pd.isna(row["bb_lower"]) else round(float(row["bb_lower"]), 3),
+
+                "fractal_high": None if pd.isna(row["fractal_high"]) else round(float(row["fractal_high"]), 3),
+                "fractal_low": None if pd.isna(row["fractal_low"]) else round(float(row["fractal_low"]), 3),
+            })
         return jsonify({
             "signal": signal,
             "price": round(float(last["close"]), 3),
             "ema20": round(float(last["ema20"]), 3),
             "ema50": round(float(last["ema50"]), 3),
-            "rsi": round(float(last["rsi"]), 2),
             "last_candle_time": last["datetime"].strftime("%Y-%m-%d %H:%M"),
             "candles": candles,
             "forecast": forecast
