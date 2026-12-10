@@ -18,17 +18,28 @@ def init_db():
             candle_time TEXT,
             horizon INTEGER,
             predicted_direction TEXT,
+            reference_price REAL,
             actual_direction TEXT,
             result TEXT
         )
     """)
+
+    # Add reference_price to an existing database if needed
+    cursor.execute("PRAGMA table_info(predictions)")
+    columns = [row[1] for row in cursor.fetchall()]
+
+    if "reference_price" not in columns:
+        cursor.execute("""
+            ALTER TABLE predictions
+            ADD COLUMN reference_price REAL
+        """)
 
     conn.commit()
     conn.close()
 
 init_db()
 
-def save_prediction(candle_time, horizon, direction):
+def save_prediction(candle_time, horizon, direction, reference_price):
     conn = sqlite3.connect(DB_NAME)
     cursor = conn.cursor()
 
@@ -41,14 +52,71 @@ def save_prediction(candle_time, horizon, direction):
     if cursor.fetchone() is None:
         cursor.execute("""
             INSERT INTO predictions
-            (candle_time, horizon, predicted_direction)
-            VALUES (?, ?, ?)
-        """, (candle_time, horizon, direction))
+            (candle_time, horizon, predicted_direction, reference_price)
+            VALUES (?, ?, ?, ?)
+        """, (candle_time, horizon, direction, reference_price))
 
     conn.commit()
     conn.close()
 
 API_KEY = os.environ.get("TWELVE_DATA_API_KEY")
+
+def update_prediction_results(df):
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT id, candle_time, horizon,
+               predicted_direction, reference_price
+        FROM predictions
+        WHERE result IS NULL
+    """)
+
+    pending = cursor.fetchall()
+
+    for row in pending:
+        prediction_id, candle_time, horizon, predicted, reference_price = row
+
+        if reference_price is None:
+            continue
+
+        target_time = (
+            pd.to_datetime(candle_time)
+            + pd.Timedelta(minutes=int(horizon) * 5)
+        )
+
+        future_candles = df[df["datetime"] >= target_time]
+
+        if future_candles.empty:
+            continue
+
+        actual_price = float(future_candles.iloc[0]["close"])
+
+        change_pct = (
+            (actual_price - reference_price) / reference_price
+        ) * 100
+
+        if change_pct > 0.02:
+            actual_direction = "BULLISH"
+        elif change_pct < -0.02:
+            actual_direction = "BEARISH"
+        else:
+            actual_direction = "SIDEWAYS"
+
+        result = (
+            "CORRECT"
+            if predicted == actual_direction
+            else "INCORRECT"
+        )
+
+        cursor.execute("""
+            UPDATE predictions
+            SET actual_direction = ?, result = ?
+            WHERE id = ?
+        """, (actual_direction, result, prediction_id))
+
+    conn.commit()
+    conn.close()
 
 HTML = """
 <!DOCTYPE html>
@@ -133,7 +201,47 @@ HTML = """
         <p id="status">Connecting...</p>
     </div>
 
+    <div class="card">
+    <h3>Prediction Accuracy Tracker</h3>
+    <p class="info">Completed forecast results</p>
+
+    <p id="totalPredictions">Total Predictions: 0</p>
+    <p id="correctPredictions" class="green">Correct: 0</p>
+    <p id="incorrectPredictions" class="red">Incorrect: 0</p>
+
+    <h2 id="accuracyRate" style="color:#f5c542;">
+        Accuracy: 0%
+    </h2>
+</div>
+
 <script>
+
+async function updateAccuracy() {
+    try {
+        const response = await fetch("/api/accuracy");
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.error || "Accuracy unavailable");
+        }
+
+        document.getElementById("totalPredictions").innerText =
+            "Total Predictions: " + data.total;
+
+        document.getElementById("correctPredictions").innerText =
+            "Correct: " + data.correct;
+
+        document.getElementById("incorrectPredictions").innerText =
+            "Incorrect: " + data.incorrect;
+
+        document.getElementById("accuracyRate").innerText =
+            "Accuracy: " + data.accuracy + "%";
+
+    } catch (error) {
+        console.error("Accuracy error:", error);
+    }
+}
+
 async function updateDashboard() {
     document.getElementById("status").innerText = "Updating data...";
 
@@ -296,6 +404,8 @@ async function updateDashboard() {
             margin: {t: 15, b: 40, l: 50, r: 15}
         }, {responsive: true});
 
+        await updateAccuracy();
+
     } catch (error) {
         document.getElementById("status").innerText =
             "Error: " + error.message;
@@ -313,7 +423,39 @@ setInterval(updateDashboard, 300000);
 @app.route("/")
 def home():
     return render_template_string(HTML)
+    
+@app.route("/api/accuracy")
+def accuracy():
+    conn = sqlite3.connect(DB_NAME)
+    cursor = conn.cursor()
 
+    cursor.execute("""
+        SELECT
+            COUNT(*) AS total,
+            SUM(CASE WHEN result = 'CORRECT' THEN 1 ELSE 0 END),
+            SUM(CASE WHEN result = 'INCORRECT' THEN 1 ELSE 0 END)
+        FROM predictions
+        WHERE result IS NOT NULL
+    """)
+
+    row = cursor.fetchone()
+    conn.close()
+
+    total = row[0] or 0
+    correct = row[1] or 0
+    incorrect = row[2] or 0
+
+    accuracy_rate = (
+        round((correct / total) * 100, 2)
+        if total > 0 else 0
+    )
+
+    return jsonify({
+        "total": total,
+        "correct": correct,
+        "incorrect": incorrect,
+        "accuracy": accuracy_rate
+    })
 
 @app.route("/api/scan")
 def scan():
@@ -384,6 +526,9 @@ def scan():
 
         last = df.iloc[-1]
 
+        # Check completed prediction outcomes
+        update_prediction_results(df)
+
         # Find the latest confirmed bullish and bearish fractals
         recent_fractals = df.tail(20)
 
@@ -443,9 +588,10 @@ def scan():
             save_prediction(
                 last["datetime"].strftime("%Y-%m-%d %H:%M"),
                 horizon,
-                direction
+                direction,
+                float(last["close"])
             )
-
+            
         candles = []
         for _, row in df.iterrows():
             candles.append({
